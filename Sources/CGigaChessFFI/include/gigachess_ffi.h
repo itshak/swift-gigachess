@@ -1,7 +1,7 @@
 // gigachess_ffi.h — raw C-ABI surface over the native `gigachess` engine.
-// Mirrors gigachess 0.1.2 `pub` API 1:1 (native only, no shakmaty compat).
-// Board is caller-owned value bytes (144B); Undo is opaque bytes (24B).
-// Every function is panic-safe on the Rust side (catch_unwind → error code).
+// Mirrors gigachess 0.3.1 `pub` API 1:1 (native only, no shakmaty compat).
+// Board is caller-owned value bytes (96B); Undo is opaque bytes (24B).
+// Rust unwinding panics are caught; pointers and opaque storage must be valid.
 //
 // SPDX-License-Identifier: MIT
 #ifndef GIGACHESS_FFI_H
@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 // ── Layout contract (checked by gigachess_board_size_assert + CI) ───────────
-#define GIGACHESS_BOARD_SIZE 144
+#define GIGACHESS_BOARD_SIZE 96
 #define GIGACHESS_UNDO_SIZE 24
 #define GIGACHESS_MAX_MOVES 256
 #define GIGACHESS_FEN_MAX 96
@@ -29,6 +29,8 @@ extern "C" {
 #define GIGA_E_BUFFER_TOO_SMALL 4
 #define GIGA_E_PANICKED 5
 #define GIGA_E_CODEC 6
+#define GIGA_E_BOARD96 7
+#define GIGACHESS_BOARD96_WIRE_SIZE 96
 
 // ── Value types ─────────────────────────────────────────────────────────────
 
@@ -66,6 +68,22 @@ uint8_t gigachess_board_castling_rights(const GigaBoard *board);
 /// En-passant square 0..63, or -1 when none.
 int gigachess_board_en_passant(const GigaBoard *board);
 void gigachess_board_clocks(const GigaBoard *board, uint16_t *halfmove, uint16_t *fullmove);
+
+uint64_t gigachess_board_repetition_key(const GigaBoard *board);
+uint64_t gigachess_board_checkers(const GigaBoard *board);
+uint64_t gigachess_board_occupied(const GigaBoard *board);
+int gigachess_board_is_chess960(const GigaBoard *board);
+uint32_t gigachess_board_count_legal_moves(const GigaBoard *board);
+uint64_t gigachess_board_zobrist_full(const GigaBoard *board);
+int gigachess_board_castling_rook_square(const GigaBoard *board, uint8_t right);
+uint64_t gigachess_board_occupancy(const GigaBoard *board, uint8_t color);
+uint64_t gigachess_board_piece_bitboard(const GigaBoard *board, uint8_t color, uint8_t role);
+
+// Native opaque storage must come from this ABI; never deserialize into it.
+int gigachess_board_from_board96(GigaBoard *out, const uint8_t *bytes, size_t len);
+int gigachess_board_to_board96(const GigaBoard *board, uint8_t *bytes, size_t len);
+int gigachess_board_make_null(GigaBoard *board, GigaUndo *out_undo);
+int gigachess_board_unmake_null(GigaBoard *board, const GigaUndo *undo);
 
 // ── Zobrist / check ─────────────────────────────────────────────────────────
 

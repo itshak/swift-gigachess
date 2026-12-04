@@ -1,6 +1,6 @@
 // GigaChessError.swift — throws-based error enum for the GigaChess wrapper.
-// Maps every C-ABI status code to a Swift error. A chess library never crashes
-// its host: panics surface as `.enginePanicked`.
+// Maps C-ABI status codes to Swift errors. Caught Rust unwinding panics
+// surface as `.enginePanicked`; unchecked operations require valid state.
 //
 // SPDX-License-Identifier: MIT
 
@@ -18,6 +18,8 @@ public enum GigaChessError: Error, Sendable, Hashable, CustomStringConvertible {
     case enginePanicked
     /// Movetext/codec/replay failure at the given ply index.
     case codecFailed(ply: Int)
+    /// Invalid canonical Board96 data or unrepresentable position.
+    case invalidBoard96
 
     /// Human-readable description.
     public var description: String {
@@ -32,6 +34,7 @@ public enum GigaChessError: Error, Sendable, Hashable, CustomStringConvertible {
             return "buffer too small"
         case .enginePanicked:
             return "engine panicked"
+        case .invalidBoard96: return "invalid Board96"
         case .codecFailed(let ply):
             return "codec failed at ply \(ply)"
         }
@@ -49,6 +52,7 @@ extension GigaChessError {
         case 4: return .bufferTooSmall
         case 5: return .enginePanicked
         case 6: return .codecFailed(ply: ply ?? 0)
+        case 7: return .invalidBoard96
         default: return .enginePanicked
         }
     }

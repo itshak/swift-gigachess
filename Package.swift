@@ -1,15 +1,15 @@
 // swift-tools-version: 6.0
-// GigaChess — thin Swift wrapper over the native `gigachess` Rust engine (v0.1.2).
+// GigaChess — thin Swift wrapper over the native `gigachess` Rust engine (v0.3.1).
 // SPDX-License-Identifier: MIT
 import PackageDescription
 
-// Engine pin (must match scripts/build-xcframework.sh GIGACHESS_VERSION).
-let gigachessVersion = "0.1.2"
-let ffiReleaseTag = "gigachess-ffi-0.1.2-1"
+// Engine pin (must match exact rust/Cargo.toml pin).
+let gigachessVersion = "0.3.1"
+let ffiReleaseTag = "gigachess-ffi-0.3.1-1"
 // Checksum of CGigaChessFFI.xcframework.zip attached to the Release below
-// (first published from CI run 35036281698). Refresh from
+// (pending until tested artifact is staged). Refresh from
 // scripts/build-xcframework.sh output whenever the pin changes.
-let ffiChecksum = "197f79eb9fa4e8c6b847917f572c03a15ee82f4ffe649d7d6500561e06323f85"
+let ffiChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
 
 let package = Package(
     name: "GigaChess",
@@ -40,6 +40,7 @@ let package = Package(
         .testTarget(
             name: "GigaChessTests",
             dependencies: ["GigaChess"],
+            resources: [.copy("Fixtures")],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

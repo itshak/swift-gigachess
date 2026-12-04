@@ -1,8 +1,9 @@
 //! gigachess-ffi — raw C-ABI shim over the native `gigachess` engine.
 //!
 //! Thin wrapper only: same functions, C spelling. No engine logic here.
-//! Every `extern "C"` entry is panic-safe (`catch_unwind` → error code).
-//! Board crosses as caller-owned fixed-size bytes (144B); Undo as 24B.
+//! FFI catches unwinding Rust panics; raw pointers and opaque native storage
+//! must be valid. Aborts and invalid memory are not recoverable by catch_unwind.
+//! Board crosses as caller-owned fixed-size bytes (96B); Undo as 24B.
 //!
 //! SPDX-License-Identifier: MIT
 
@@ -16,9 +17,9 @@ use gigachess::{Board, Color, Move, Square};
 
 // ── Layout contract (must match gigachess_ffi.h + build script) ─────────────
 
-/// Board storage size in bytes (`sizeof(Board)` for gigachess 0.1.2).
-pub const BOARD_SIZE: usize = 144;
-/// Undo storage size in bytes (`sizeof(Undo)` for gigachess 0.1.2).
+/// Board storage size in bytes (`sizeof(Board)` for gigachess 0.3.1).
+pub const BOARD_SIZE: usize = 96;
+/// Undo storage size in bytes (`sizeof(Undo)` for gigachess 0.3.1).
 pub const UNDO_SIZE: usize = 24;
 /// Maximum legal moves in any position (stack-buffer bound).
 pub const MAX_MOVES: usize = 256;
@@ -43,10 +44,11 @@ pub const GIGA_E_BUFFER_TOO_SMALL: c_int = 4;
 pub const GIGA_E_PANICKED: c_int = 5;
 /// Codec/replay failure (failing ply reported out-of-band).
 pub const GIGA_E_CODEC: c_int = 6;
+pub const GIGA_E_BOARD96: c_int = 7;
 
 // ── Opaque byte structs ─────────────────────────────────────────────────────
 
-/// Caller-owned board storage (144 bytes, copied by value, never heap).
+/// Caller-owned board storage (96 bytes, copied by value, never heap).
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct GigaBoard {
@@ -64,6 +66,8 @@ const _: () = {
     assert!(std::mem::size_of::<Board>() == BOARD_SIZE);
     assert!(std::mem::size_of::<gigachess::Undo>() == UNDO_SIZE);
     assert!(std::mem::size_of::<Move>() == 2);
+    assert!(std::mem::align_of::<Board>() == 32);
+    assert!(gigachess::BOARD96_SIZE == 96);
     assert!(gigachess::board::MAX_MOVES == MAX_MOVES);
 };
 
@@ -72,35 +76,39 @@ const _: () = {
 #[inline]
 unsafe fn load_board(ptr: *const GigaBoard) -> Board {
     debug_assert!(!ptr.is_null());
-    let mut aligned: Board = std::mem::zeroed();
+    let mut aligned = std::mem::MaybeUninit::<Board>::uninit();
     ptr::copy_nonoverlapping(
-        (*ptr).bytes.as_ptr(),
-        &mut aligned as *mut Board as *mut u8,
+        ptr.cast::<u8>(),
+        aligned.as_mut_ptr().cast::<u8>(),
         BOARD_SIZE,
     );
-    aligned
+    aligned.assume_init()
 }
 
 #[inline]
 unsafe fn store_board(ptr: *mut GigaBoard, board: &Board) {
     debug_assert!(!ptr.is_null());
-    ptr::copy_nonoverlapping(
-        board as *const Board as *const u8,
-        (*ptr).bytes.as_mut_ptr(),
-        BOARD_SIZE,
-    );
+    // Pinned repr(C) layout: padding at 73 and 79 is not initialized Rust data.
+    // Never expose padding as initialized bytes to Swift. ABI tests assert the
+    // layout and exact state round trips; portable bytes use the codec below.
+    let src = (board as *const Board).cast::<u8>();
+    let dst = ptr.cast::<u8>();
+    ptr::write_bytes(dst, 0, BOARD_SIZE);
+    for (offset, len) in [(0, 73), (74, 5), (80, 16)] {
+        ptr::copy_nonoverlapping(src.add(offset), dst.add(offset), len);
+    }
 }
 
 #[inline]
 unsafe fn load_undo(ptr: *const GigaUndo) -> gigachess::Undo {
     debug_assert!(!ptr.is_null());
-    let mut aligned: gigachess::Undo = std::mem::zeroed();
+    let mut aligned = std::mem::MaybeUninit::<gigachess::Undo>::uninit();
     ptr::copy_nonoverlapping(
-        (*ptr).bytes.as_ptr(),
-        &mut aligned as *mut gigachess::Undo as *mut u8,
+        ptr.cast::<u8>(),
+        aligned.as_mut_ptr().cast::<u8>(),
         UNDO_SIZE,
     );
-    aligned
+    aligned.assume_init()
 }
 
 #[inline]
@@ -108,7 +116,7 @@ unsafe fn store_undo(ptr: *mut GigaUndo, undo: &gigachess::Undo) {
     debug_assert!(!ptr.is_null());
     ptr::copy_nonoverlapping(
         undo as *const gigachess::Undo as *const u8,
-        (*ptr).bytes.as_mut_ptr(),
+        ptr.cast::<u8>(),
         UNDO_SIZE,
     );
 }
@@ -169,7 +177,7 @@ pub extern "C" fn gigachess_board_size_assert() -> c_int {
         if std::mem::size_of::<Board>() != BOARD_SIZE { return 1; }
         if std::mem::size_of::<gigachess::Undo>() != UNDO_SIZE { return 2; }
         if gigachess::board::MAX_MOVES != MAX_MOVES { return 3; }
-        if std::mem::align_of::<Board>() != 8 { return 4; }
+        if std::mem::align_of::<Board>() != 32 { return 4; }
         0
     })) {
         Ok(v) => v,
@@ -386,6 +394,7 @@ pub extern "C" fn gigachess_board_legal_moves(
     if board.is_null() { return 0; }
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let b = load_board(board);
+        if out.is_null() || cap == 0 { return b.count_legal_moves() as usize; }
         let moves = b.legal_moves();
         let n = moves.len();
         if !out.is_null() && cap > 0 {
@@ -437,7 +446,8 @@ pub extern "C" fn gigachess_board_make_unchecked(
     if board.is_null() { return; }
     let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut b = load_board(board as *const GigaBoard);
-        let undo = b.make_move_unchecked(Move::from_word(move_word));
+        let mv = Move::from_word(move_word);
+        let undo = if mv.is_null() { match b.make_null_move() { Ok(u) => u, Err(_) => return } } else { b.make_move_unchecked(mv) };
         store_board(board, &b);
         if !out_undo.is_null() { store_undo(out_undo, &undo); }
     }));
@@ -454,7 +464,8 @@ pub extern "C" fn gigachess_board_unmake(
     let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut b = load_board(board as *const GigaBoard);
         let u = load_undo(undo);
-        b.unmake_move(Move::from_word(move_word), u);
+        let mv = Move::from_word(move_word);
+        if mv.is_null() { b.unmake_null_move(u); } else { b.unmake_move(mv, u); }
         store_board(board, &b);
     }));
 }
@@ -692,6 +703,139 @@ pub extern "C" fn gigachess_replay_moves2_stream(
     }
 }
 
+#[no_mangle]
+pub extern "C" fn gigachess_board_repetition_key(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.repetition_key()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_checkers(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.checkers_bb()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_occupied(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.occupied()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_is_chess960(board: *const GigaBoard) -> c_int {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        i32::from(b.is_chess960())
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_count_legal_moves(board: *const GigaBoard) -> u32 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.count_legal_moves()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_zobrist_full(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.zobrist_full()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_castling_rook_square(board: *const GigaBoard, right: u8) -> c_int {
+    if board.is_null() || right >= 4 { return -1; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        if b.castling_rights() & (1 << right) == 0 { -1 } else { b.castling_rook_square(right).0 as c_int }
+    })).unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_occupancy(board: *const GigaBoard, color: u8) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        color_from_u8(color).map(|c| load_board(board).occ_color(c)).unwrap_or(0)
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_piece_bitboard(board: *const GigaBoard, color: u8, role: u8) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let Some(color) = color_from_u8(color) else { return 0; };
+        let role = match role {
+            0 => gigachess::Role::Pawn, 1 => gigachess::Role::Knight,
+            2 => gigachess::Role::Bishop, 3 => gigachess::Role::Rook,
+            4 => gigachess::Role::Queen, 5 => gigachess::Role::King,
+            _ => return 0,
+        };
+        load_board(board).piece_bb(color, role)
+    })).unwrap_or(0)
+}
+
+/// Decode the validated portable format, not raw native storage.
+#[no_mangle]
+pub extern "C" fn gigachess_board_from_board96(out: *mut GigaBoard, bytes: *const u8, len: usize) -> c_int {
+    if out.is_null() || bytes.is_null() || len != gigachess::BOARD96_SIZE { return GIGA_E_BOARD96; }
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        match Board::from_board96(slice::from_raw_parts(bytes, len)) {
+            Ok(b) => { store_board(out, &b); GIGA_OK }
+            Err(_) => GIGA_E_BOARD96,
+        }
+    })) { Ok(v) => v, Err(_) => GIGA_E_PANICKED }
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_to_board96(board: *const GigaBoard, bytes: *mut u8, len: usize) -> c_int {
+    if board.is_null() || bytes.is_null() || len != gigachess::BOARD96_SIZE { return GIGA_E_BOARD96; }
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        match b.encode_board96_into(slice::from_raw_parts_mut(bytes, len)) {
+            Ok(()) => GIGA_OK,
+            Err(_) => GIGA_E_BOARD96,
+        }
+    })) { Ok(v) => v, Err(_) => GIGA_E_PANICKED }
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_make_null(board: *mut GigaBoard, out_undo: *mut GigaUndo) -> c_int {
+    if board.is_null() || out_undo.is_null() { return GIGA_E_ILLEGAL_MOVE; }
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        let mut b = load_board(board);
+        match b.make_null_move() {
+            Ok(u) => { store_undo(out_undo, &u); store_board(board, &b); GIGA_OK }
+            Err(_) => GIGA_E_ILLEGAL_MOVE,
+        }
+    })) { Ok(v) => v, Err(_) => GIGA_E_PANICKED }
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_unmake_null(board: *mut GigaBoard, undo: *const GigaUndo) -> c_int {
+    if board.is_null() || undo.is_null() { return GIGA_E_ILLEGAL_MOVE; }
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        let mut b = load_board(board);
+        b.unmake_null_move(load_undo(undo));
+        store_board(board, &b);
+        GIGA_OK
+    })) { Ok(v) => v, Err(_) => GIGA_E_PANICKED }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -747,6 +891,88 @@ mod tests {
     }
 
     #[test]
+    fn board96_and_null_move_parity() {
+        let mut gb = GigaBoard { bytes: [0; BOARD_SIZE] };
+        let mut undo = GigaUndo { bytes: [0; UNDO_SIZE] };
+        gigachess_board_startpos(&mut gb);
+        let mut native = Board::startpos();
+        let mut wire = [0; 96];
+        for _ in 0..2 {
+            assert_eq!(gigachess_board_to_board96(&gb, wire.as_mut_ptr(), 96), GIGA_OK);
+            assert_eq!(wire, native.to_board96().unwrap());
+            let before = gb;
+            let mut restored = GigaBoard { bytes: [0; BOARD_SIZE] };
+            assert_eq!(gigachess_board_from_board96(&mut restored, wire.as_ptr(), 96), GIGA_OK);
+            assert_eq!(restored.bytes, before.bytes);
+            assert_eq!(gigachess_board_make_null(&mut gb, &mut undo), GIGA_OK);
+            let u = native.make_null_move().unwrap();
+            assert_eq!(unsafe { load_board(&gb) }, native);
+            assert_eq!(gigachess_board_unmake_null(&mut gb, &undo), GIGA_OK);
+            native.unmake_null_move(u);
+            assert_eq!(gb.bytes, before.bytes);
+            assert_eq!(gigachess_board_play(&mut gb, Move::NULL.word(), &mut undo), GIGA_OK);
+            native.make_null_move().unwrap();
+        }
+        assert_eq!(native.fullmove_number(), 2);
+        assert_eq!(gigachess_board_from_board96(&mut gb, wire.as_ptr(), 95), GIGA_E_BOARD96);
+        let before = gb;
+        wire[0] = 255;
+        assert_eq!(gigachess_board_from_board96(&mut gb, wire.as_ptr(), 96), GIGA_E_BOARD96);
+        assert_eq!(gb.bytes, before.bytes);
+    }
+
+    #[test]
+    fn cross_language_board96_golden_vectors() {
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        }
+        for line in include_str!("../../Tests/GigaChessTests/Fixtures/board96-v1.tsv").lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+            let row: Vec<_> = line.split('\t').collect();
+            let fen = std::ffi::CString::new(row[1]).unwrap();
+            let mut gb = GigaBoard { bytes: [0; BOARD_SIZE] };
+            let mut undo = GigaUndo { bytes: [0; UNDO_SIZE] };
+            let mut wire = [0; 96];
+            assert_eq!(gigachess_board_from_fen(&mut gb, fen.as_ptr(), ptr::null_mut(), 0), GIGA_OK, "{}", row[0]);
+            assert_eq!(gigachess_board_to_board96(&gb, wire.as_mut_ptr(), 96), GIGA_OK);
+            assert_eq!(hex(&wire), row[3], "{}", row[0]);
+            let word = u16::from_str_radix(row[2], 16).unwrap();
+            assert_eq!(gigachess_board_play(&mut gb, word, &mut undo), GIGA_OK);
+            assert_eq!(gigachess_board_to_board96(&gb, wire.as_mut_ptr(), 96), GIGA_OK);
+            assert_eq!(hex(&wire), row[4], "{}", row[0]);
+            gigachess_board_unmake(&mut gb, word, &undo);
+            assert_eq!(gigachess_board_to_board96(&gb, wire.as_mut_ptr(), 96), GIGA_OK);
+            assert_eq!(hex(&wire), row[3], "{}", row[0]);
+        }
+    }
+
+    #[test]
+    fn ffi_random_replay_exact_state() {
+        let mut native = Board::startpos();
+        let mut gb = GigaBoard { bytes: [0; BOARD_SIZE] };
+        gigachess_board_startpos(&mut gb);
+        let mut rng = 123456789u64;
+        for _ in 0..500 {
+            let moves = native.legal_moves();
+            if moves.is_empty() { native = Board::startpos(); gigachess_board_startpos(&mut gb); continue; }
+            rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+            let mv = moves[(rng as usize) % moves.len()];
+            let mut undo = GigaUndo { bytes: [0; UNDO_SIZE] };
+            let before = gb;
+            let nu = native.play(mv).unwrap();
+            assert_eq!(gigachess_board_play(&mut gb, mv.word(), &mut undo), GIGA_OK);
+            assert_eq!(unsafe { load_board(&gb) }, native);
+            let mut wire = [0; 96];
+            assert_eq!(gigachess_board_to_board96(&gb, wire.as_mut_ptr(), 96), GIGA_OK);
+            assert_eq!(wire, native.to_board96().unwrap());
+            gigachess_board_unmake(&mut gb, mv.word(), &undo);
+            native.unmake_move(mv, nu);
+            assert_eq!(gb.bytes, before.bytes);
+            native.play(mv).unwrap();
+            gigachess_board_play(&mut gb, mv.word(), &mut undo);
+        }
+    }
+
+    #[test]
     fn ffi_adversarial_inputs_never_abort() {
         unsafe {
             // Nulls and garbage must return errors, never trap.
@@ -771,7 +997,8 @@ mod tests {
             );
             // Out-of-range words / squares.
             assert_eq!(gigachess_board_piece_at(&gb, 64), 254);
-            assert_eq!(gigachess_board_is_legal(&gb, 0xFFFF), 0);
+            assert_eq!(gigachess_board_is_legal(&gb, 0xFFFF), 1);
+            assert_eq!(gigachess_board_is_legal(&gb, 0x7FFF), 0);
             assert_eq!(gigachess_board_king_square(&gb, 7), 255);
             assert_eq!(gigachess_board_en_passant(ptr::null()), -2);
             // Codec with garbage.

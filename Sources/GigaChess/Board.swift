@@ -1,5 +1,5 @@
 // Board.swift — value-type chess position over the native `gigachess` engine.
-// `Board` is a Swift struct holding Swift-owned 144-byte storage
+// `Board` is a Swift struct holding Swift-owned 96-byte storage
 // (layout-identical to the Copy Rust board): assignment and parameter passing
 // snapshot bit-for-bit (search-stack safe). All FFI traffic bridges through
 // scoped pointer rebinding, so Swift 6 `Sendable` holds by checking.
@@ -12,8 +12,8 @@
 // SPDX-License-Identifier: MIT
 import CGigaChessFFI
 
-/// Swift-owned 144-byte board storage, layout-identical to `GigaBoard`
-/// (18 × UInt64, no padding possible). Every FFI call bridges through the
+/// Swift-owned 96-byte board storage, layout-identical to `GigaBoard`
+/// (12 × UInt64, no padding possible). Every FFI call bridges through the
 /// scoped helpers below — never a language-level struct value — so there is
 /// zero field-offset coupling between Swift and Rust.
 struct BoardStorage: Sendable {
@@ -29,12 +29,6 @@ struct BoardStorage: Sendable {
     var w09: UInt64 = 0
     var w10: UInt64 = 0
     var w11: UInt64 = 0
-    var w12: UInt64 = 0
-    var w13: UInt64 = 0
-    var w14: UInt64 = 0
-    var w15: UInt64 = 0
-    var w16: UInt64 = 0
-    var w17: UInt64 = 0
 
     /// Scoped read-only access as `GigaBoard`.
     func withGigaBoard<R>(_ body: (UnsafePointer<GigaBoard>) throws -> R) rethrows -> R {
@@ -124,7 +118,7 @@ public struct Piece: Hashable, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
-/// A chess position (144-byte value snapshot).
+/// A chess position (96-byte value snapshot).
 public struct Board: Sendable {
     var storage: BoardStorage
 
@@ -159,6 +153,7 @@ public struct Board: Sendable {
         let status: Int32 = fen.withCString { fenPtr in
             withUnsafeTemporaryAllocation(of: CChar.self, capacity: 256) { errBuf in
                 guard let base = errBuf.baseAddress else { return GIGA_E_PANICKED }
+                base.pointee = 0
                 let st: Int32 = s.withMutableGigaBoard {
                     gigachess_board_from_fen($0, fenPtr, base, errBuf.count)
                 }
@@ -176,6 +171,44 @@ public struct Board: Sendable {
         self.storage = s
     }
 
+    /// Decode canonical Board96 v1 bytes, validated by native Rust.
+    public init(board96 bytes: [UInt8]) throws {
+        var s = BoardStorage()
+        let status = bytes.withUnsafeBufferPointer { buf in
+            s.withMutableGigaBoard { gigachess_board_from_board96($0, buf.baseAddress, buf.count) }
+        }
+        if let err = GigaChessError.fromStatus(status) { throw err }
+        self.storage = s
+    }
+
+    /// Export the canonical 96-byte portable representation, not native memory.
+    public func board96() throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 96)
+        let status = bytes.withUnsafeMutableBufferPointer { buf in
+            storage.withGigaBoard { gigachess_board_to_board96($0, buf.baseAddress, buf.count) }
+        }
+        if let err = GigaChessError.fromStatus(status) { throw err }
+        return bytes
+    }
+
+    /// Make a native null move. Rejected while in check.
+    public mutating func makeNullMove() throws -> Undo {
+        var u = UndoStorage()
+        let status = storage.withMutableGigaBoard { b in
+            u.withMutableGigaUndo { gigachess_board_make_null(b, $0) }
+        }
+        if let err = GigaChessError.fromStatus(status) { throw err }
+        return Undo(storage: u)
+    }
+
+    /// Restore a position using its matching null-move token.
+    public mutating func unmakeNullMove(_ undo: Undo) throws {
+        let status = storage.withMutableGigaBoard { b in
+            undo.storage.withGigaUndo { gigachess_board_unmake_null(b, $0) }
+        }
+        if let err = GigaChessError.fromStatus(status) { throw err }
+    }
+
     // MARK: - Queries
 
     /// Side to move.
@@ -186,7 +219,7 @@ public struct Board: Sendable {
 
     /// Piece on a square (0 = a1 … 63 = h8), or nil when empty.
     public func piece(at square: UInt8) -> Piece? {
-        precondition(square < 64, "square out of range")
+        guard square < 64 else { return nil }
         let code = storage.withGigaBoard { gigachess_board_piece_at($0, square) }
         if code == 12 { return nil }
         return Piece.fromCode(code)
@@ -255,6 +288,52 @@ public struct Board: Sendable {
     public var isStalemate: Bool {
         guard !isCheck else { return false }
         return storage.withGigaBoard { gigachess_board_legal_moves($0, nil, 0) == 0 }
+    }
+
+    /// FIDE repetition-equivalence key (legal en-passant semantics).
+    public var repetitionKey: UInt64 {
+        storage.withGigaBoard { gigachess_board_repetition_key($0) }
+    }
+
+    /// Cached bitboard of enemy pieces checking the mover's king.
+    public var checkers: UInt64 {
+        storage.withGigaBoard { gigachess_board_checkers($0) }
+    }
+
+    /// Bitboard of every occupied square.
+    public var occupied: UInt64 {
+        storage.withGigaBoard { gigachess_board_occupied($0) }
+    }
+
+    /// Whether the position uses Chess960 castling geometry.
+    public var isChess960: Bool {
+        storage.withGigaBoard { gigachess_board_is_chess960($0) != 0 }
+    }
+
+    /// Count legal moves without allocating a move list.
+    public var legalMoveCount: UInt32 {
+        storage.withGigaBoard { gigachess_board_count_legal_moves($0) }
+    }
+
+    /// Recompute the full Polyglot hash using native Rust.
+    public var fullZobrist: UInt64 {
+        storage.withGigaBoard { gigachess_board_zobrist_full($0) }
+    }
+
+    /// Rook square for an active castling right (0...3 = WK/WQ/BK/BQ).
+    public func castlingRookSquare(_ right: UInt8) -> UInt8? {
+        let sq = storage.withGigaBoard { gigachess_board_castling_rook_square($0, right) }
+        return sq < 0 ? nil : UInt8(sq)
+    }
+
+    /// Occupancy bitboard for one color.
+    public func occupancy(_ color: Color) -> UInt64 {
+        storage.withGigaBoard { gigachess_board_occupancy($0, color.rawValue) }
+    }
+
+    /// Bitboard for a specific color and role.
+    public func pieceBitboard(color: Color, role: Role) -> UInt64 {
+        storage.withGigaBoard { gigachess_board_piece_bitboard($0, color.rawValue, role.rawValue) }
     }
 
     // MARK: - Movegen
@@ -332,7 +411,7 @@ public struct Board: Sendable {
 extension Board: Equatable {
     public static func == (lhs: Board, rhs: Board) -> Bool {
         // Raw storage bytes MUST NOT be compared: Rust padding bytes
-        // (e.g. byte 137 between `ep` and `halfmove`) are uninitialized and
+        // may contain padding and
         // differ between identical constructions. Compare the full
         // observable state instead. Not a hot path — search compares
         // Zobrist keys, which are part of the comparison below.
@@ -342,6 +421,10 @@ extension Board: Equatable {
               lhs.halfmoveClock == rhs.halfmoveClock,
               lhs.fullmoveNumber == rhs.fullmoveNumber,
               lhs.zobrist == rhs.zobrist else { return false }
+        guard lhs.isChess960 == rhs.isChess960 else { return false }
+        for right: UInt8 in 0..<4 {
+            if lhs.castlingRookSquare(right) != rhs.castlingRookSquare(right) { return false }
+        }
         for sq: UInt8 in 0..<64 {
             if lhs.piece(at: sq) != rhs.piece(at: sq) { return false }
         }

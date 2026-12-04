@@ -1,13 +1,19 @@
 <p align="center"><img src="assets/logo.png" alt="GigaChess" width="180"></p>
 
-# GigaChess (Swift)
+# GigaChess for Swift
+
+[![CI](https://github.com/itshak/swift-gigachess/actions/workflows/ci.yml/badge.svg)](https://github.com/itshak/swift-gigachess/actions/workflows/ci.yml) [![Rust engine](https://img.shields.io/crates/v/gigachess)](https://crates.io/crates/gigachess)
+
+**Native chess rules and move generation for Swift, iOS and macOS.** Compact value-type positions, canonical moves2, FEN/SAN and Polyglot hashing, powered by our optimized Rust library. This is a chess library, not a search or playing engine.
+
+> Development candidate: Rust 0.3.1 / Board96. The semantic Swift v0.3.1 release is not yet published; use the verified release when available.
 
 Thin Swift wrapper over the native [`gigachess`](https://github.com/itshak/gigachess-rs)
 Rust engine API via raw C-ABI FFI. Same functions, Swift spelling.
 No compat shims, no reimplemented engine logic.
 
 - License: MIT
-- Swift 5.9+ (Swift 6 strict concurrency clean) · iOS 16+ · macOS 13+
+- Swift 6 (strict concurrency) · iOS 16+ · macOS 13+
 - FFI: raw `extern "C"` over a `Copy` value-type board (no UniFFI)
 - Repo: `github.com/itshak/swift-gigachess`
 
@@ -16,7 +22,7 @@ No compat shims, no reimplemented engine logic.
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/itshak/swift-gigachess.git", from: "0.1.2"),
+    .package(url: "https://github.com/itshak/swift-gigachess.git", exact: "0.3.1"), // once released
 ],
 targets: [
     .target(name: "MyApp", dependencies: ["GigaChess"]),
@@ -62,15 +68,39 @@ let hashes: [UInt64] = try Board.replayHashes(moves: moves, from: try Board().fe
 
 | Component | Pin |
 |---|---|
-| `gigachess` engine | `0.1.2` (crates.io, repo `itshak/gigachess-rs`) |
-| Single source of truth | `scripts/build-xcframework.sh` (`GIGACHESS_VERSION`) |
-| Mirrored in | `Package.swift` (`gigachessVersion`), `rust/Cargo.toml` (`gigachess = "=0.1.2"`), this README |
+| `gigachess` engine | `0.3.1` (crates.io, repo `itshak/gigachess-rs`) |
+| Single source of truth | `rust/Cargo.toml` (exact crate version; locked checksum) |
+| Mirrored in | `Package.swift` (`gigachessVersion`), `rust/Cargo.toml` (`gigachess = "=0.3.1"`), this README |
 | Startpos Zobrist | `0x463b96181691fc9c` |
-| `BOARD_SIZE` / `UNDO_SIZE` | `144` / `24` bytes (`gigachess_board_size_assert` + CI) |
+| `BOARD_SIZE` / `UNDO_SIZE` | `96` / `24` bytes (`gigachess_board_size_assert` + CI) |
 | Perft gate (startpos) | d1 `20` · d2 `400` · d3 `8902` · d4 `197281` |
 
-Bump the pin in `scripts/build-xcframework.sh` first; CI fails on layout/offset
+Bump the exact pin in `rust/Cargo.toml` first; CI fails on layout/offset
 drift, missing FFI symbols, and perft deviation until wrapper + headers move together.
+
+## Portable Board96 and null moves
+
+```swift
+var position = Board()
+let portable = try position.board96()
+let copy = try Board(board96: portable)
+let undo = try position.makeNullMove()
+try position.unmakeNullMove(undo)
+```
+
+The portable bytes are validated by the Rust engine and compatible with the
+[GigaChess JavaScript/TypeScript](https://github.com/itshak/gigachess) and
+[Rust](https://github.com/itshak/gigachess-rs) Board96 v1 format. Native
+storage is private and is not a persistence format. Null moves use
+`Move.null` / UCI `0000` and are not generated as ordinary legal moves.
+
+## Performance
+
+The native engine is optimized for compact value snapshots and high-throughput
+move generation. The Swift wrapper avoids heap allocation on its move-buffer
+hot path. See [benchmark methodology and historical results](Benchmarks/).
+Fresh Apple-runner measurements for 0.3.1 are required before making numerical
+performance claims about this candidate.
 
 ## Castling wire format
 
@@ -99,8 +129,7 @@ and parses both `O-O` and `0-0` spellings.
 ## Panic policy
 
 Every `extern "C"` entry wraps its body in `catch_unwind` → error code
-(the engine profile uses `panic = "abort"`, so an uncaught panic would kill the
-host). Swift surfaces codes as `throws GigaChessError`:
+when compiled with unwinding; aborts and invalid raw pointers cannot be caught. Swift surfaces codes as `throws GigaChessError`:
 
 | Code | Meaning |
 |---|---|
@@ -111,9 +140,10 @@ host). Swift surfaces codes as `throws GigaChessError`:
 | 4 | buffer too small |
 | 5 | engine panicked |
 | 6 | codec failure (failing ply reported) |
+| 7 | invalid or unrepresentable Board96 |
 
 Adversarial inputs (garbage FEN, truncated buffers, out-of-range words) return
-errors — never trap, abort, or corrupt memory (see `FFISafetyTests`).
+errors for the tested cases (see `FFISafetyTests`). Raw C callers must supply valid pointers and initialized opaque storage; unchecked moves and undo tokens require matching legal state.
 
 ## Layout
 
@@ -129,6 +159,23 @@ Sources/CGigaChessFFI/include/gigachess_ffi.h + module.modulemap
 rust/                                FFI shim crate (staticlib source for the XCFramework)
 scripts/build-xcframework.sh         engine pin + cross-compile + Release upload
 ```
+
+## Upstream release synchronization
+
+The scheduled workflow detects stable, non-yanked Rust crate versions and
+creates one exact-pin upgrade PR at a time. Rust tests, ABI guards, Apple
+XCFramework builds, Swift tests and matched-workload benchmarks must pass.
+Only then does staging upload the tested FFI asset and commit its checksum.
+A second CI run tests the real downloadable binary using a fresh external
+Swift package; compatible automatic PRs may merge only after these gates.
+Incompatible upgrades remain open for review. The semantic package release
+is separate from the FFI asset tag.
+
+For the initial migration, maintainers can run
+`python3 scripts/release-sync.py stage 1` from its exact PR checkout after
+CI is green, and `python3 scripts/release-sync.py publish` from validated
+main after merging. The script refuses to overwrite an existing release asset.
+GitHub repository settings must permit workflow-created PRs.
 
 ## Building
 
