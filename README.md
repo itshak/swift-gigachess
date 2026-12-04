@@ -1,143 +1,113 @@
 <p align="center"><img src="assets/logo.png" alt="GigaChess" width="180"></p>
 
-# GigaChess (Swift)
+# GigaChess for Swift
 
-Thin Swift wrapper over the native [`gigachess`](https://github.com/itshak/gigachess-rs)
-Rust engine API via raw C-ABI FFI. Same functions, Swift spelling.
-No compat shims, no reimplemented engine logic.
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Swift 6](https://img.shields.io/badge/Swift-6-orange.svg)](https://www.swift.org/)
+[![CI](https://github.com/itshak/swift-gigachess/actions/workflows/ci.yml/badge.svg)](https://github.com/itshak/swift-gigachess/actions/workflows/ci.yml)
 
-- License: MIT
-- Swift 5.9+ (Swift 6 strict concurrency clean) · iOS 16+ · macOS 13+
-- FFI: raw `extern "C"` over a `Copy` value-type board (no UniFFI)
-- Repo: `github.com/itshak/swift-gigachess`
+**High-performance, MIT-licensed chess library for Swift, iOS and macOS.**
 
-## Install
+Native Rust performance with a compact Swift value-type API. Generate legal moves, play and undo moves, work with FEN and SAN, replay compact moves2 game streams, and access Polyglot hashes without installing a Rust toolchain.
+
+## Features
+
+- Native [GigaChess Rust](https://github.com/itshak/gigachess-rs) engine via a thin C ABI, with no second chess implementation.
+- Swift 6 value semantics and Sendable types; caller-owned board storage and allocation-free legal-move buffer access.
+- Standard chess and Chess960 castling, legal move generation, perft, SAN/FEN and moves2 movetext conversion.
+- Prebuilt XCFramework for Apple platforms: macOS 13+ and iOS 16+, currently Apple Silicon.
+- Permissive [MIT license](LICENSE).
+
+## New: Board96 modernization
+
+The [Rust 0.3.1 upgrade](https://github.com/itshak/swift-gigachess/pull/1) is implemented in a release candidate. Local Rust FFI validation has passed; Apple CI, binary distribution and semantic release publication are pending.
+
+| Feature | Current published binary | 0.3.1 candidate |
+|---|---|---|
+| Native Rust engine | 0.1.2 | 0.3.1 |
+| Native board storage | 144 bytes | 96 bytes (33% smaller) |
+| Portable Board96 interchange | — | Rust / Swift / JavaScript |
+| Null moves | — | Canonical moves2 0xffff, UCI 0000 |
+| FIDE repetition key | — | Yes |
+| Bitboard queries | Limited | Extended |
+| Upstream release synchronization | Manual | Automated gated pipeline |
+
+The candidate includes shared golden fixtures, validated Board96 import/export, native ABI guards and null-move counter tests. Its planned XCFramework adds Intel macOS and simulator slices, subject to Apple validation.
+
+## Installation
+
+Requires Swift 6 / Xcode 16 or newer. The current working manifest references the existing Rust 0.1.2 binary. Until the first semantic Swift release is published, pin this source revision in Swift Package Manager:
 
 ```swift
-// Package.swift
 dependencies: [
-    .package(url: "https://github.com/itshak/swift-gigachess.git", from: "0.1.2"),
+    .package(
+        url: "https://github.com/itshak/swift-gigachess.git",
+        revision: "512df661b604ea3168a2e255f0557ec3bc4671e8"
+    ),
 ],
 targets: [
-    .target(name: "MyApp", dependencies: ["GigaChess"]),
+    .target(name: "MyApp", dependencies: [
+        .product(name: "GigaChess", package: "swift-gigachess")
+    ]),
 ]
 ```
 
-Consumers need no Rust toolchain: the `CGigaChessFFI` binary target ships as a
-GitHub Release-asset XCFramework + checksum (see `Package.swift`).
+SPM downloads the prebuilt XCFramework using its published checksum. No Rust compiler is required for consumers. The planned semantic package tag is v0.3.1; it is not available yet.
 
 ## Quick start
 
 ```swift
 import GigaChess
 
-var board = Board() // startpos
+var board = Board()
+let move = try board.move(fromSan: "e4")
+let undo = try board.play(move)
 print(try board.fen())
+board.unmake(move, undo: undo)
 
-let e2e4 = Move(from: 12, to: 28) // or Move(uci: "e2e4")!
-let undo = try board.play(e2e4)
-print(board.turn, board.enPassant as Any)
-board.unmake(e2e4, undo: undo)
-
-// Visitor hot path (zero-alloc) vs cold-path convenience (allocates).
 board.withLegalMoves { moves in
-    print("legal:", moves.count) // 20 from startpos
+    print(moves.count) // 20
 }
-let all: [Move] = board.legalMoves()
-
-// SAN (accepts O-O and 0-0).
-let nf3 = try board.move(fromSan: "Nf3")
-print(try board.san(for: nf3))
-
-// Zobrist key (UInt64 by value).
-print(String(format: "%#018x", board.zobrist))
-
-// moves2 codec + replay.
-let moves = try Board.parseMovetextToMoves2("1. e4 e5 2. Nf3 1-0", from: try Board().fen())
-let text = try Board.sanMovetext(from: moves, startFen: try Board().fen(), result: "1-0")
-let hashes: [UInt64] = try Board.replayHashes(moves: moves, from: try Board().fen())
+print(board.perft(depth: 3)) // 8902
 ```
 
-## Pinned engine version
+## Board96 interoperability (0.3.1 candidate)
 
-| Component | Pin |
-|---|---|
-| `gigachess` engine | `0.1.2` (crates.io, repo `itshak/gigachess-rs`) |
-| Single source of truth | `scripts/build-xcframework.sh` (`GIGACHESS_VERSION`) |
-| Mirrored in | `Package.swift` (`gigachessVersion`), `rust/Cargo.toml` (`gigachess = "=0.1.2"`), this README |
-| Startpos Zobrist | `0x463b96181691fc9c` |
-| `BOARD_SIZE` / `UNDO_SIZE` | `144` / `24` bytes (`gigachess_board_size_assert` + CI) |
-| Perft gate (startpos) | d1 `20` · d2 `400` · d3 `8902` · d4 `197281` |
-
-Bump the pin in `scripts/build-xcframework.sh` first; CI fails on layout/offset
-drift, missing FFI symbols, and perft deviation until wrapper + headers move together.
-
-## Castling wire format
-
-Native king-captures-rook, preserved verbatim Swift ↔ Rust ↔ gigaboard:
-
-| Side | UCI word | From → To |
-|---|---|---|
-| White kingside | `e1h1` | 4 → 7 |
-| White queenside | `e1a1` | 4 → 0 |
-| Black kingside | `e8h8` | 60 → 63 |
-| Black queenside | `e8a8` | 60 → 56 |
-
-`Move.uci` renders castling this way; SAN renders letter-O (`O-O` / `O-O-O`)
-and parses both `O-O` and `0-0` spellings.
-
-## Buffer-size contracts
-
-| Direction | Contract |
-|---|---|
-| FEN export | caller buffer ≤ 96B + NUL (`GIGACHESS_FEN_MAX`) |
-| SAN render | caller buffer ≤ 12B + NUL (`GIGACHESS_SAN_MAX`) |
-| Legal moves | caller `u16` buffer ≥ 256 words (`GIGACHESS_MAX_MOVES`) |
-| Codec/replay | contiguous `UInt16`/`UInt64` buffers + explicit lengths; flat outcome structs (count, fail-ply, status). No `Vec`/`String`/`HashMap` crosses FFI; Swift owns all buffers |
-| Strings | copied into caller-owned buffers; Rust never allocates a string Swift must free |
-
-## Panic policy
-
-Every `extern "C"` entry wraps its body in `catch_unwind` → error code
-(the engine profile uses `panic = "abort"`, so an uncaught panic would kill the
-host). Swift surfaces codes as `throws GigaChessError`:
-
-| Code | Meaning |
-|---|---|
-| 0 | OK |
-| 1 | invalid FEN |
-| 2 | illegal move (board unchanged) |
-| 3 | SAN parse failure |
-| 4 | buffer too small |
-| 5 | engine panicked |
-| 6 | codec failure (failing ply reported) |
-
-Adversarial inputs (garbage FEN, truncated buffers, out-of-range words) return
-errors — never trap, abort, or corrupt memory (see `FFISafetyTests`).
-
-## Layout
-
-```
-Sources/GigaChess/Board.swift        struct Board: Sendable (by-value Copy board)
-Sources/GigaChess/Move.swift         struct Move: packed UInt16 (Move2 wire format)
-Sources/GigaChess/Undo.swift         opaque make/unmake token
-Sources/GigaChess/San.swift          SAN render/parse
-Sources/GigaChess/Zobrist.swift      UInt64 key access
-Sources/GigaChess/Moves2Codec.swift  movetext ↔ moves2, replay
-Sources/GigaChess/GigaChessError.swift
-Sources/CGigaChessFFI/include/gigachess_ffi.h + module.modulemap
-rust/                                FFI shim crate (staticlib source for the XCFramework)
-scripts/build-xcframework.sh         engine pin + cross-compile + Release upload
+```swift
+var board = Board()
+let bytes = try board.board96()
+let restored = try Board(board96: bytes)
+let undo = try board.makeNullMove()
+try board.unmakeNullMove(undo)
 ```
 
-## Building
+The portable representation is validated by Rust and shared across GigaChess libraries. Native opaque storage is not a serialization format.
 
-```bash
-swift build
-swift test
-./scripts/build-xcframework.sh  # cross-compile aarch64-apple-ios / sim / macOS (macOS host)
-cargo test --release --manifest-path rust/Cargo.toml  # FFI shim on any host
-```
+## Performance
 
-Explicitly out of scope (ADR-015): `shakmaty` compat facade, full PGN tag
-parsing (movetext codec only), UCI/Stockfish embedding.
+Historical measurements on macOS arm64 CI (September 15, 2026, Rust 0.1.2):
+
+| Workload | Native Rust | Swift |
+|---|---:|---:|
+| Perft depth 5 | 12.32 ms | 10.92 ms |
+| Move generation fill | 112.3 ns | 142.7 ns |
+| Make/unmake | 26.6 ns | 22.1 ns |
+| SAN rendering | 58.2 ns | 107.6 ns |
+
+These are indicative same-runner measurements, not guaranteed speedups. See [all historical benchmark results and caveats](Benchmarks/README.md). New 0.3.1 measurements are pending; no unsupported performance claims are made.
+
+## Architecture and development
+
+The native engine owns chess rules and move semantics. Swift owns value storage and buffers. Castling uses canonical king-to-rook moves (e.g. e1h1), with standard SAN O-O and O-O-O. The library is a chess rules and move-generation library, not a playing/search engine or a complete PGN parser.
+
+See the [modernization OpenSpec](openspec/changes/migrate-swift-to-board96-and-automate-releases/proposal.md) for the migration and automated release design. Future stable Rust releases will be evaluated through compatibility, correctness, benchmark and real Swift consumer gates before publication.
+
+## GigaChess ecosystem
+
+- [GigaChess Rust](https://github.com/itshak/gigachess-rs) — native core.
+- [GigaChess JavaScript / TypeScript](https://github.com/itshak/gigachess) — JavaScript chess library.
+- **GigaChess Swift** — native Apple-platform wrapper.
+
+## License
+
+[MIT](LICENSE).
