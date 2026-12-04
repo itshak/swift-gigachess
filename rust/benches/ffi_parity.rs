@@ -2,7 +2,7 @@
 //
 // Same workloads and same deterministic corpora as the Swift
 // `GigaBenchmarks` harness, so CI can report Swift-vs-native ratios measured
-// on one machine. Corpus generation mirrors gigachess 0.1.2
+// on one machine. Corpus generation mirrors gigachess 0.3.1
 // `benches/codec_bench.rs` exactly (xorshift seed, checked `play`, `"*"`
 // result token), so the corpus is also identical to upstream's.
 //
@@ -42,7 +42,7 @@ fn xorshift(state: &mut u64) -> u64 {
 }
 
 fn ffi_board_startpos() -> GigaBoard {
-    let mut gb = GigaBoard { bytes: [0; 144] };
+    let mut gb = GigaBoard { bytes: [0; gigachess_ffi::BOARD_SIZE] };
     gigachess_board_startpos(&mut gb);
     gb
 }

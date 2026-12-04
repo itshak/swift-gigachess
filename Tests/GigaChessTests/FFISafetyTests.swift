@@ -6,7 +6,7 @@ import CGigaChessFFI
 
 final class FFISafetyTests: XCTestCase {
     func testBoardSizeAndOffsets() {
-        XCTAssertEqual(MemoryLayout<GigaBoard>.size, 144)
+        XCTAssertEqual(MemoryLayout<GigaBoard>.size, 96)
         XCTAssertEqual(MemoryLayout<GigaUndo>.size, 24)
         // Swift-owned mirrors must stay layout-identical (checked Sendable
         // depends on it for sound bridging, no @unchecked anywhere).
@@ -27,7 +27,7 @@ final class FFISafetyTests: XCTestCase {
         var board = Board()
         let before = board
         // Garbage words are illegal, never trap.
-        for word in [UInt16(0), 0xFFFF, 0x1234, 0x0FFF] {
+        for word in [UInt16(0), 0x7FFF, 0x1234, 0x0FFF] {
             XCTAssertFalse(board.isLegal(Move(word: word)))
             XCTAssertThrowsError(try board.play(Move(word: word)))
         }

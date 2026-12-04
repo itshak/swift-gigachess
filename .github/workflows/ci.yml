@@ -6,11 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-env:
-  GIGACHESS_VERSION: "0.1.2"
-  EXPECTED_BOARD_SIZE: "144"
-  EXPECTED_UNDO_SIZE: "24"
-
 jobs:
   rust-ffi:
     name: Rust FFI (layout + perft + safety)
@@ -19,9 +14,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: FFI unit tests (layout guard, perft gate, adversarial inputs)
-        run: cargo test --release --manifest-path rust/Cargo.toml
+        run: cargo test --locked --release --manifest-path rust/Cargo.toml
       - name: Layout-drift guard (BOARD_SIZE / UNDO_SIZE)
-        run: cargo test --release --manifest-path rust/Cargo.toml layout_contract_holds -- --nocapture
+        run: cargo test --locked --release --manifest-path rust/Cargo.toml layout_contract_holds -- --nocapture
       - name: FFI symbol presence check (header ↔ Rust 1:1)
         run: |
           python3 - <<'EOF'
@@ -46,7 +41,7 @@ jobs:
 
   swift:
     name: Swift build + test (macOS)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -69,13 +64,14 @@ jobs:
       - name: Build XCFramework from pin (or download Release asset)
         run: ./scripts/build-xcframework.sh
       - name: Use local XCFramework (bootstrap until Release published)
-        run: ./scripts/use-local-xcframework.sh
+        run: GIGA_FORCE_LOCAL=1 ./scripts/use-local-xcframework.sh
       - name: Upload XCFramework build artifact
         uses: actions/upload-artifact@v4
         with:
           name: CGigaChessFFI-xcframework
           path: Frameworks/CGigaChessFFI.xcframework.zip
           retention-days: 30
+          if-no-files-found: error
       - name: Swift build (Swift 6 mode, zero warnings)
         run: swift build -v
       - name: Swift test (parity suite + perft gate)
@@ -93,8 +89,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Pin consistency (script ↔ Package.swift ↔ README ↔ Rust)
-        run: |
-          grep -q 'GIGACHESS_VERSION="0.1.2"' scripts/build-xcframework.sh
-          grep -q 'gigachessVersion = "0.1.2"' Package.swift || grep -q '0\.1\.2' Package.swift
-          grep -q 'gigachess = "=0.1.2"' rust/Cargo.toml
-          echo "pins in sync"
+        run: python3 scripts/engine-pin.py check

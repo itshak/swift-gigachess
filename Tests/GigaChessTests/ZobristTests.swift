@@ -4,7 +4,7 @@ import XCTest
 @testable import GigaChess
 
 final class ZobristTests: XCTestCase {
-    /// Recorded Rust startpos key for gigachess 0.1.2 (see rust/tests + CI).
+    /// Recorded Rust startpos key for gigachess 0.3.1 (see rust/tests + CI).
     static let expectedStartposKey: UInt64 = 0x463b96181691fc9c
 
     func testStartposKeyEqualsRecordedRustKey() {

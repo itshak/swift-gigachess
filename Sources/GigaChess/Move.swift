@@ -57,6 +57,10 @@ public struct Move: Hashable, Equatable, Sendable, CustomStringConvertible {
         self.word = UInt16(from) | (UInt16(to) << 6) | (p << 12)
     }
 
+    /// Canonical moves2 null move (UCI 0000).
+    public static let null = Move(word: 0xffff)
+    public var isNull: Bool { word == 0xffff }
+
     /// Origin square (0 = a1 … 63 = h8).
     @inline(__always)
     public var from: UInt8 { UInt8(word & 0x3F) }
@@ -73,6 +77,7 @@ public struct Move: Hashable, Equatable, Sendable, CustomStringConvertible {
     /// UCI rendering (e2e4, e7e8q). Castling renders king-captures-rook
     /// (e1h1) to stay wire-identical with Rust and gigaboard.
     public var uci: String {
+        if isNull { return "0000" }
         let s = "\(Move.squareName(from))\(Move.squareName(to))"
         if let p = promotion { return s + p.description }
         return s
@@ -106,6 +111,7 @@ public struct Move: Hashable, Equatable, Sendable, CustomStringConvertible {
     /// Parse a UCI string (e2e4, e7e8q, e1h1) to a Move, or nil on bad shape.
     /// Legality is checked by `Board.play` / `Board.isLegal`, not here.
     public init?(uci: String) {
+        if uci == "0000" { self = .null; return }
         guard uci.count == 4 || uci.count == 5 else { return nil }
         let chars = Array(uci)
         guard chars.count == 4 || chars.count == 5 else { return nil }

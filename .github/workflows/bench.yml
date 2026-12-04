@@ -13,6 +13,7 @@ on:
       - 'rust/**'
       - 'Package.swift'
       - '.github/workflows/bench.yml'
+  pull_request:
   workflow_dispatch:
 
 # Fail a step if ANY command in a pipeline fails — without this, `cmd | tee`
@@ -24,7 +25,7 @@ defaults:
 jobs:
   parity:
     name: Swift-vs-native parity benches (macOS)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +47,9 @@ jobs:
           if [ -z "$SWIFT_VER" ]; then echo "error: could not parse Swift version" >&2; exit 1; fi
           test "${SWIFT_VER%%.*}" -ge 6 || { echo "error: Swift 6+ required, got $SWIFT_VER" >&2; exit 1; }
       - name: Rust parity benches (criterion)
-        run: cargo bench --bench ffi_parity --manifest-path rust/Cargo.toml 2>&1 | tee /tmp/rust-bench.log
+        run: cargo bench --locked --bench ffi_parity --manifest-path rust/Cargo.toml 2>&1 | tee /tmp/rust-bench.log
+      - name: Build local candidate XCFramework
+        run: ./scripts/build-xcframework.sh && GIGA_FORCE_LOCAL=1 ./scripts/use-local-xcframework.sh
       - name: Build Swift harness (release)
         run: swift build -c release --product GigaBenchmarks
       - name: Swift parity benches (release)

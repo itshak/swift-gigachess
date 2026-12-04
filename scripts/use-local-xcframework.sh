@@ -16,7 +16,7 @@ MANIFEST="${REPO_ROOT}/Package.swift"
 XCFRAMEWORK="${REPO_ROOT}/Frameworks/CGigaChessFFI.xcframework"
 PLACEHOLDER="0000000000000000000000000000000000000000000000000000000000000000"
 
-if ! grep -q "let ffiChecksum = \"${PLACEHOLDER}\"" "${MANIFEST}"; then
+if [ "${GIGA_FORCE_LOCAL:-0}" != 1 ] && ! grep -q "let ffiChecksum = \"${PLACEHOLDER}\"" "${MANIFEST}"; then
   echo "==> Release checksum present — keeping URL binary target (consumer path)."
   exit 0
 fi

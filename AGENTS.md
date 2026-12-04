@@ -75,7 +75,7 @@ swift-gigachess/
 ## Key Constraints
 
 1. **Native API only** — mirror `gigachess` Rust `pub` API 1:1. NEVER wrap the `shakmaty` compat facade (ADR-015). NEVER reimplement engine logic in Swift.
-2. **Value semantics** — `Board` is a `struct` (by-value `Copy` board, ~144B). No heap allocation, no `deinit`/free, no opaque-pointer handles.
+2. **Value semantics** — `Board` is a `struct` (by-value `Copy` board, ~96B). No heap allocation, no `deinit`/free, no opaque-pointer handles.
 3. **True Sendable** — engine types MUST be `Sendable` for real and build clean under Swift 6 strict concurrency. No `@unchecked Sendable` on engine types.
 4. **Zero-alloc hot paths** — visitor/buffer-fill enumeration (`withLegalMoves`), caller-owned string buffers (FEN ≤ 96B, SAN ≤ 12B), `UInt64`-by-value Zobrist. Convenience allocating APIs MUST be documented as cold-path.
 5. **Move2 wire fidelity** — `Move` bit-layout identical to Rust `Move(u16)`; castling stays king-captures-rook (`e1h1`…) verbatim across Swift ↔ Rust ↔ gigaboard.
