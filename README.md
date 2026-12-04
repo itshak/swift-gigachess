@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="GigaChess" width="180"></p>
+
 # GigaChess (Swift)
 
 Thin Swift wrapper over the native [`gigachess`](https://github.com/itshak/gigachess-rs)
