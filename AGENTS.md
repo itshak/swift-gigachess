@@ -14,7 +14,7 @@ It uses raw C-ABI FFI (`extern "C"`) over a `Copy` value-type board — no heap 
 - **Language:** Swift 5.9+ (Swift 6 strict concurrency clean), Rust (staticlib)
 - **Platforms:** iOS 16+, macOS 13+
 - **FFI Strategy:** Raw C-ABI (no UniFFI) over `#[repr(C)]` value types; native API only, NO `shakmaty` compat facade (ADR-015)
-- **Engine pin:** recorded in `scripts/build-xcframework.sh` (single source of truth); CI rebuilds + guards layout drift
+- **Engine pin:** recorded in `rust/Cargo.toml` and `rust/Cargo.lock` (single source of truth); CI rebuilds + guards layout drift
 - **Repo:** github.com/itshak/swift-gigachess
 
 ---
@@ -79,5 +79,5 @@ swift-gigachess/
 3. **True Sendable** — engine types MUST be `Sendable` for real and build clean under Swift 6 strict concurrency. No `@unchecked Sendable` on engine types.
 4. **Zero-alloc hot paths** — visitor/buffer-fill enumeration (`withLegalMoves`), caller-owned string buffers (FEN ≤ 96B, SAN ≤ 12B), `UInt64`-by-value Zobrist. Convenience allocating APIs MUST be documented as cold-path.
 5. **Move2 wire fidelity** — `Move` bit-layout identical to Rust `Move(u16)`; castling stays king-captures-rook (`e1h1`…) verbatim across Swift ↔ Rust ↔ gigaboard.
-6. **Panic-safe FFI** — every `extern "C"` entry uses `catch_unwind` → error code; Swift surfaces `throws`. A chess library MUST NEVER crash its host.
+6. **FFI safety** — catch unwinding Rust panics; checked APIs validate user data. Raw C pointers, opaque native storage and unchecked operations must satisfy documented contracts. Do not claim aborts are catchable.
 7. **MIT clean** — no GPL dependencies.

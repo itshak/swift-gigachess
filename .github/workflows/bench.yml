@@ -1,5 +1,9 @@
 name: Bench
 
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
 # Parity benchmarks: Rust criterion (rust/benches/ffi_parity.rs) vs Swift
 # (GigaBenchmarks exe) on identical deterministic corpora. Informative only:
 # the compare step fails solely on corpus mismatch or missing rows, never on

@@ -16,3 +16,8 @@ xcuserdata/
 .vscode/
 .idea/
 *.swp
+
+# Generated intermediate XCFramework slices and Python caches
+Frameworks/macos/
+Frameworks/simulator/
+__pycache__/

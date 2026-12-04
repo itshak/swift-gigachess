@@ -1,0 +1,37 @@
+name: Upstream Rust release synchronization
+on:
+  schedule:
+    - cron: '27 5 * * *'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Poll or advance validated automatic upgrades
+        type: choice
+        options: [sync, poll]
+        default: sync
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: swift-release-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Synchronize released engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_ACTION: ${{ inputs.action || 'sync' }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 scripts/release-sync.py "$SYNC_ACTION"

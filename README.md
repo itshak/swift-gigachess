@@ -22,7 +22,7 @@ No compat shims, no reimplemented engine logic.
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/itshak/swift-gigachess.git", exact: "0.3.1" // once released),
+    .package(url: "https://github.com/itshak/swift-gigachess.git", exact: "0.3.1"), // once released
 ],
 targets: [
     .target(name: "MyApp", dependencies: ["GigaChess"]),
@@ -159,6 +159,23 @@ Sources/CGigaChessFFI/include/gigachess_ffi.h + module.modulemap
 rust/                                FFI shim crate (staticlib source for the XCFramework)
 scripts/build-xcframework.sh         engine pin + cross-compile + Release upload
 ```
+
+## Upstream release synchronization
+
+The scheduled workflow detects stable, non-yanked Rust crate versions and
+creates one exact-pin upgrade PR at a time. Rust tests, ABI guards, Apple
+XCFramework builds, Swift tests and matched-workload benchmarks must pass.
+Only then does staging upload the tested FFI asset and commit its checksum.
+A second CI run tests the real downloadable binary using a fresh external
+Swift package; compatible automatic PRs may merge only after these gates.
+Incompatible upgrades remain open for review. The semantic package release
+is separate from the FFI asset tag.
+
+For the initial migration, maintainers can run
+`python3 scripts/release-sync.py stage 1` from its exact PR checkout after
+CI is green, and `python3 scripts/release-sync.py publish` from validated
+main after merging. The script refuses to overwrite an existing release asset.
+GitHub repository settings must permit workflow-created PRs.
 
 ## Building
 

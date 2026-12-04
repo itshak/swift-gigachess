@@ -41,6 +41,7 @@ if ! command -v cargo >/dev/null 2>&1; then
   echo "error: cargo not found — install the Rust toolchain to run this script" >&2
   exit 1
 fi
+python3 "$(dirname "${BASH_SOURCE[0]}")/check-native-layout.py"
 if ! command -v xcodebuild >/dev/null 2>&1; then
   echo "note: xcodebuild not found (non-macOS host). Building host staticlib only for layout checks."
   cargo build --locked --release --manifest-path "${CRATE_DIR}/Cargo.toml"

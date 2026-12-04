@@ -1,7 +1,8 @@
 //! gigachess-ffi — raw C-ABI shim over the native `gigachess` engine.
 //!
 //! Thin wrapper only: same functions, C spelling. No engine logic here.
-//! Every `extern "C"` entry is panic-safe (`catch_unwind` → error code).
+//! FFI catches unwinding Rust panics; raw pointers and opaque native storage
+//! must be valid. Aborts and invalid memory are not recoverable by catch_unwind.
 //! Board crosses as caller-owned fixed-size bytes (96B); Undo as 24B.
 //!
 //! SPDX-License-Identifier: MIT
@@ -393,6 +394,7 @@ pub extern "C" fn gigachess_board_legal_moves(
     if board.is_null() { return 0; }
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let b = load_board(board);
+        if out.is_null() || cap == 0 { return b.count_legal_moves() as usize; }
         let moves = b.legal_moves();
         let n = moves.len();
         if !out.is_null() && cap > 0 {
@@ -701,6 +703,92 @@ pub extern "C" fn gigachess_replay_moves2_stream(
     }
 }
 
+#[no_mangle]
+pub extern "C" fn gigachess_board_repetition_key(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.repetition_key()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_checkers(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.checkers_bb()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_occupied(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.occupied()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_is_chess960(board: *const GigaBoard) -> c_int {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        i32::from(b.is_chess960())
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_count_legal_moves(board: *const GigaBoard) -> u32 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.count_legal_moves()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_zobrist_full(board: *const GigaBoard) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        b.zobrist_full()
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_castling_rook_square(board: *const GigaBoard, right: u8) -> c_int {
+    if board.is_null() || right >= 4 { return -1; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let b = load_board(board);
+        if b.castling_rights() & (1 << right) == 0 { -1 } else { b.castling_rook_square(right).0 as c_int }
+    })).unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_occupancy(board: *const GigaBoard, color: u8) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        color_from_u8(color).map(|c| load_board(board).occ_color(c)).unwrap_or(0)
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn gigachess_board_piece_bitboard(board: *const GigaBoard, color: u8, role: u8) -> u64 {
+    if board.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        let Some(color) = color_from_u8(color) else { return 0; };
+        let role = match role {
+            0 => gigachess::Role::Pawn, 1 => gigachess::Role::Knight,
+            2 => gigachess::Role::Bishop, 3 => gigachess::Role::Rook,
+            4 => gigachess::Role::Queen, 5 => gigachess::Role::King,
+            _ => return 0,
+        };
+        load_board(board).piece_bb(color, role)
+    })).unwrap_or(0)
+}
+
 /// Decode the validated portable format, not raw native storage.
 #[no_mangle]
 pub extern "C" fn gigachess_board_from_board96(out: *mut GigaBoard, bytes: *const u8, len: usize) -> c_int {
@@ -838,7 +926,7 @@ mod tests {
         fn hex(bytes: &[u8]) -> String {
             bytes.iter().map(|b| format!("{b:02x}")).collect()
         }
-        for line in include_str!("../tests/data/board96-v1.tsv").lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+        for line in include_str!("../../Tests/GigaChessTests/Fixtures/board96-v1.tsv").lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
             let row: Vec<_> = line.split('\t').collect();
             let fen = std::ffi::CString::new(row[1]).unwrap();
             let mut gb = GigaBoard { bytes: [0; BOARD_SIZE] };

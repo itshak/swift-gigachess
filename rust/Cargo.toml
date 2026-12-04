@@ -24,3 +24,6 @@ harness = false
 [features]
 default = ["std"]
 std = ["gigachess/std"]
+
+[profile.release]
+panic = "unwind"

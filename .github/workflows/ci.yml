@@ -1,5 +1,9 @@
 name: CI
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main]
@@ -13,6 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Native ABI declaration fingerprint
+        run: python3 scripts/check-native-layout.py
       - name: FFI unit tests (layout guard, perft gate, adversarial inputs)
         run: cargo test --locked --release --manifest-path rust/Cargo.toml
       - name: Layout-drift guard (BOARD_SIZE / UNDO_SIZE)
@@ -61,7 +67,15 @@ jobs:
           echo "Detected Swift $SWIFT_VER"
           if [ -z "$SWIFT_VER" ]; then echo "error: could not parse Swift version" >&2; exit 1; fi
           test "${SWIFT_VER%%.*}" -ge 6 || { echo "error: Swift 6+ required (Package.swift uses tools-version 6.0), got $SWIFT_VER" >&2; exit 1; }
-      - name: Build XCFramework from pin (or download Release asset)
+      - name: Record candidate release manifest
+        id: manifest
+        run: |
+          if grep -q 'let ffiChecksum = "0000000000000000000000000000000000000000000000000000000000000000"' Package.swift; then
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build XCFramework from pin
         run: ./scripts/build-xcframework.sh
       - name: Use local XCFramework (bootstrap until Release published)
         run: GIGA_FORCE_LOCAL=1 ./scripts/use-local-xcframework.sh
@@ -76,6 +90,13 @@ jobs:
         run: swift build -v
       - name: Swift test (parity suite + perft gate)
         run: swift test -v
+      - name: Build iOS simulator package
+        run: xcodebuild -scheme GigaChess -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/gigachess-ios build CODE_SIGNING_ALLOWED=NO
+      - name: Verify external consumer downloads published candidate asset
+        if: steps.manifest.outputs.published == 'true'
+        env:
+          SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: ./scripts/test-consumer.sh "$SOURCE_REVISION"
       - name: Guard — no heap-unsafe patterns on engine types
         run: |
           ! grep -rnI "@unchecked Sendable" Sources/GigaChess/ || (echo "@unchecked Sendable forbidden on engine types" >&2; exit 1)
@@ -89,4 +110,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Pin consistency (script ↔ Package.swift ↔ README ↔ Rust)
-        run: python3 scripts/engine-pin.py check
+        run: |
+          python3 scripts/engine-pin.py check
+          python3 -m unittest discover -s scripts/tests -v

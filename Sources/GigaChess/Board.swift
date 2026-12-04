@@ -290,6 +290,52 @@ public struct Board: Sendable {
         return storage.withGigaBoard { gigachess_board_legal_moves($0, nil, 0) == 0 }
     }
 
+    /// FIDE repetition-equivalence key (legal en-passant semantics).
+    public var repetitionKey: UInt64 {
+        storage.withGigaBoard { gigachess_board_repetition_key($0) }
+    }
+
+    /// Cached bitboard of enemy pieces checking the mover's king.
+    public var checkers: UInt64 {
+        storage.withGigaBoard { gigachess_board_checkers($0) }
+    }
+
+    /// Bitboard of every occupied square.
+    public var occupied: UInt64 {
+        storage.withGigaBoard { gigachess_board_occupied($0) }
+    }
+
+    /// Whether the position uses Chess960 castling geometry.
+    public var isChess960: Bool {
+        storage.withGigaBoard { gigachess_board_is_chess960($0) != 0 }
+    }
+
+    /// Count legal moves without allocating a move list.
+    public var legalMoveCount: UInt32 {
+        storage.withGigaBoard { gigachess_board_count_legal_moves($0) }
+    }
+
+    /// Recompute the full Polyglot hash using native Rust.
+    public var fullZobrist: UInt64 {
+        storage.withGigaBoard { gigachess_board_zobrist_full($0) }
+    }
+
+    /// Rook square for an active castling right (0...3 = WK/WQ/BK/BQ).
+    public func castlingRookSquare(_ right: UInt8) -> UInt8? {
+        let sq = storage.withGigaBoard { gigachess_board_castling_rook_square($0, right) }
+        return sq < 0 ? nil : UInt8(sq)
+    }
+
+    /// Occupancy bitboard for one color.
+    public func occupancy(_ color: Color) -> UInt64 {
+        storage.withGigaBoard { gigachess_board_occupancy($0, color.rawValue) }
+    }
+
+    /// Bitboard for a specific color and role.
+    public func pieceBitboard(color: Color, role: Role) -> UInt64 {
+        storage.withGigaBoard { gigachess_board_piece_bitboard($0, color.rawValue, role.rawValue) }
+    }
+
     // MARK: - Movegen
 
     /// True when the move is legal in this position.
@@ -375,6 +421,10 @@ extension Board: Equatable {
               lhs.halfmoveClock == rhs.halfmoveClock,
               lhs.fullmoveNumber == rhs.fullmoveNumber,
               lhs.zobrist == rhs.zobrist else { return false }
+        guard lhs.isChess960 == rhs.isChess960 else { return false }
+        for right: UInt8 in 0..<4 {
+            if lhs.castlingRookSquare(right) != rhs.castlingRookSquare(right) { return false }
+        }
         for sq: UInt8 in 0..<64 {
             if lhs.piece(at: sq) != rhs.piece(at: sq) { return false }
         }

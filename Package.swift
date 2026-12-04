@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: MIT
 import PackageDescription
 
-// Engine pin (must match scripts/build-xcframework.sh GIGACHESS_VERSION).
+// Engine pin (must match exact rust/Cargo.toml pin).
 let gigachessVersion = "0.3.1"
 let ffiReleaseTag = "gigachess-ffi-0.3.1-1"
 // Checksum of CGigaChessFFI.xcframework.zip attached to the Release below
-// (pending candidate artifact verification). Refresh from
+// (pending until tested artifact is staged). Refresh from
 // scripts/build-xcframework.sh output whenever the pin changes.
 let ffiChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
 
@@ -40,6 +40,7 @@ let package = Package(
         .testTarget(
             name: "GigaChessTests",
             dependencies: ["GigaChess"],
+            resources: [.copy("Fixtures")],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

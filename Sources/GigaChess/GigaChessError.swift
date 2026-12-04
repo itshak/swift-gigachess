@@ -1,6 +1,6 @@
 // GigaChessError.swift — throws-based error enum for the GigaChess wrapper.
-// Maps every C-ABI status code to a Swift error. A chess library never crashes
-// its host: panics surface as `.enginePanicked`.
+// Maps C-ABI status codes to Swift errors. Caught Rust unwinding panics
+// surface as `.enginePanicked`; unchecked operations require valid state.
 //
 // SPDX-License-Identifier: MIT
 
