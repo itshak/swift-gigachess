@@ -79,8 +79,8 @@ mkdir -p "${OUT_DIR}"
 mkdir -p "${OUT_DIR}/simulator" "${OUT_DIR}/macos"
 lipo -create "${LIBS[1]}" "${LIBS[4]}" -output "${OUT_DIR}/simulator/libgigachess_ffi.a"
 lipo -create "${LIBS[2]}" "${LIBS[3]}" -output "${OUT_DIR}/macos/libgigachess_ffi.a"
-lipo -verify_arch arm64 x86_64 "${OUT_DIR}/simulator/libgigachess_ffi.a"
-lipo -verify_arch arm64 x86_64 "${OUT_DIR}/macos/libgigachess_ffi.a"
+lipo "${OUT_DIR}/simulator/libgigachess_ffi.a" -verify_arch arm64 x86_64
+lipo "${OUT_DIR}/macos/libgigachess_ffi.a" -verify_arch arm64 x86_64
 CREATE_ARGS=()
 for lib in "${LIBS[0]}" "${OUT_DIR}/simulator/libgigachess_ffi.a" "${OUT_DIR}/macos/libgigachess_ffi.a"; do
   CREATE_ARGS+=(-library "$lib" -headers "$HEADERS")
