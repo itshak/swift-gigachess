@@ -118,6 +118,12 @@ public struct Piece: Hashable, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
+/// Authoritative ruleset identity, independent of active castling rights.
+public enum Variant: UInt8, Sendable, Hashable {
+    case standard = 0
+    case chess960 = 1
+}
+
 /// A chess position (96-byte value snapshot).
 public struct Board: Sendable {
     var storage: BoardStorage
@@ -170,6 +176,24 @@ public struct Board: Sendable {
         }
         self.storage = s
     }
+
+    /// Parse a playable FEN with an explicit ruleset. FEN alone cannot
+    /// preserve a castling-free Chess960 identity. This cold construction
+    /// path uses the existing checked portable codec, not native layout.
+    public init(fen: String, variant: Variant) throws {
+        self = try Board(fen: fen).withVariant(variant)
+    }
+
+    /// Return a validated value snapshot with authoritative variant identity.
+    /// The portable Board96 v1 variant byte is byte 78; native Rust's decoder
+    /// validates active rights and all playable invariants. No hash changes.
+    public func withVariant(_ variant: Variant) throws -> Board {
+        var bytes = try board96()
+        bytes[78] = variant.rawValue
+        return try Board(board96: bytes)
+    }
+
+    public var variant: Variant { isChess960 ? .chess960 : .standard }
 
     /// Decode canonical Board96 v1 bytes, validated by native Rust.
     public init(board96 bytes: [UInt8]) throws {

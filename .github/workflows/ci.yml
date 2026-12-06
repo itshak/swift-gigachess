@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: [main]
+    branches: [main, openspec/explicit-board96-variant]
   pull_request:
   workflow_dispatch:
 
