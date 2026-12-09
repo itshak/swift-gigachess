@@ -111,3 +111,15 @@ See the [modernization OpenSpec](openspec/changes/migrate-swift-to-board96-and-a
 ## License
 
 [MIT](LICENSE).
+
+## ForcePly ecosystem
+
+[ForcePly](https://github.com/forceply) develops interoperable chess infrastructure:
+[GigaChess Rust](https://github.com/itshak/gigachess-rs) and
+[TypeScript](https://github.com/itshak/gigachess) provide chess rules and compact board representations;
+[ChessDB](https://github.com/forceply/chessdb) defines shared database contracts;
+[CBVault](https://github.com/itshak/cbvault), [PlyByte](https://github.com/forceply/plybyte)
+and [ScidVault](https://github.com/forceply/scidvault) provide native database implementations
+at their respective published or development stages.
+[PlyBridge](https://github.com/itshak/plybridge) is a conversion application in development.
+Each project has independent release and qualification criteria.
